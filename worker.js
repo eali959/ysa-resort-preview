@@ -9,6 +9,17 @@ async function decrypt(name,key) {
   const data=new Uint8Array(await response.arrayBuffer());
   return crypto.subtle.decrypt({name:"AES-GCM",iv:data.subarray(0,12)},key,data.subarray(12));
 }
+async function readSessionKey(hex) {
+  if(typeof hex!=="string" || !/^[a-f0-9]{64}$/.test(hex))throw Error("Missing session");
+  const raw=Uint8Array.from(hex.match(/../g),pair=>parseInt(pair,16));
+  return crypto.subtle.importKey("raw",raw,"AES-GCM",false,["decrypt"]);
+}
+self.addEventListener("message",event=>{
+  if(event.data?.kind!=="bind" || !event.source?.url.startsWith(base))return;
+  const {hex,files}=event.data;
+  if(!files || !Object.values(files).every(id=>typeof id==="string" && /^[a-f0-9]{32}$/.test(id)))return;
+  event.waitUntil(readSessionKey(hex).then(key=>sessions.set(event.source.id,{key,files})));
+});
 async function session(key) {
   const index=await decrypt("index",key);
   return {key, files:JSON.parse(new TextDecoder().decode(index))};
@@ -41,7 +52,7 @@ async function restore(clientId) {
     client.postMessage({kind:"resume"},[pair.port2]);
   });
   if(!key)return null;
-  const state=await session(key);sessions.set(clientId,state);return state;
+  const state=await session(typeof key==="string" ? await readSessionKey(key) : key);sessions.set(clientId,state);return state;
 }
 async function resource(event,name) {
   const state=await restore(event.clientId);
